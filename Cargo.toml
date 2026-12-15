@@ -1,0 +1,16 @@
+[package]
+name = "sing-along"
+version = "0.1.0"
+edition = "2024"
+description = "Shows synced lyrics for whatever song is playing on Windows"
+license = "MIT"
+
+[dependencies]
+ureq = { version = "3", default-features = false, features = ["json", "gzip", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Media_Control", "Foundation"] }
+windows-future = "0.101"
+windows-time = "0.101"

@@ -5,6 +5,8 @@ pub mod audio;
 pub mod lyrics;
 pub mod onset;
 pub mod player;
+pub mod settings;
+pub mod sync;
 pub mod tracker;
 
 use std::time::Duration;

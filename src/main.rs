@@ -8,20 +8,22 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use lyrics::{Fetched, Lyrics, TrackQuery};
 use player::{NowPlaying, Player};
 
 const TICK: Duration = Duration::from_millis(50);
+/// After a failed lookup, wait this long before trying the same song again.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 enum LyricsState {
     Loading,
     Ready(Lyrics),
     Instrumental,
     NotFound,
-    Error(String),
+    Error(String, Instant),
 }
 
 fn main() -> Result<()> {
@@ -32,6 +34,16 @@ fn main() -> Result<()> {
     let mut cache: HashMap<TrackQuery, LyricsState> = HashMap::new();
     let mut last_frame = String::new();
 
+    // Draw on the terminal's alternate screen (like vim or htop), so redraws
+    // replace each other instead of piling up in the scrollback.
+    print!("\x1b[?1049h\x1b[?25l");
+    // On Ctrl+C, show the cursor again and return to the normal screen.
+    ctrlc::set_handler(|| {
+        print!("\x1b[?25h\x1b[?1049l");
+        let _ = std::io::stdout().flush();
+        std::process::exit(0);
+    })?;
+
     loop {
         while let Ok((q, state)) = rx.try_recv() {
             cache.insert(q, state);
@@ -40,7 +52,12 @@ fn main() -> Result<()> {
         let frame = match player.now_playing() {
             Ok(Some(np)) => {
                 let q = query_for(&np);
-                if !cache.contains_key(&q) {
+                let stale = match cache.get(&q) {
+                    None => true,
+                    Some(LyricsState::Error(_, at)) => at.elapsed() >= RETRY_AFTER,
+                    Some(_) => false,
+                };
+                if stale {
                     cache.insert(q.clone(), LyricsState::Loading);
                     let (tx, q2) = (tx.clone(), q.clone());
                     thread::spawn(move || {
@@ -49,7 +66,7 @@ fn main() -> Result<()> {
                             Ok(Fetched::Synced(l)) => LyricsState::Ready(l),
                             Ok(Fetched::Instrumental) => LyricsState::Instrumental,
                             Ok(Fetched::NotFound) => LyricsState::NotFound,
-                            Err(e) => LyricsState::Error(format!("{e:#}")),
+                            Err(e) => LyricsState::Error(format!("{e:#}"), Instant::now()),
                         };
                         let _ = tx.send((q, state));
                     });
@@ -61,8 +78,10 @@ fn main() -> Result<()> {
         };
 
         if frame != last_frame {
-            // Clear the screen and redraw only when something changed.
-            print!("\x1b[2J\x1b[H{frame}");
+            // Redraw only when something changed: go home, write each line
+            // clearing its leftover end, then clear anything below.
+            let body = frame.replace('\n', "\x1b[K\n");
+            print!("\x1b[H{body}\x1b[K\x1b[J");
             let _ = std::io::stdout().flush();
             last_frame = frame;
         }
@@ -93,7 +112,10 @@ fn render(np: &NowPlaying, state: &LyricsState, offset_ms: i64) -> String {
         LyricsState::Loading => out.push_str("Looking up lyrics..."),
         LyricsState::Instrumental => out.push_str("(instrumental)"),
         LyricsState::NotFound => out.push_str("No synced lyrics found for this song."),
-        LyricsState::Error(e) => out.push_str(&format!("Lyrics lookup failed: {e}")),
+        LyricsState::Error(e, at) => out.push_str(&format!(
+            "Lyrics lookup failed: {e}\nRetrying in {}s.",
+            RETRY_AFTER.saturating_sub(at.elapsed()).as_secs()
+        )),
         LyricsState::Ready(l) => {
             let pos = apply_offset(np.position, offset_ms);
             let cur = l.index_at(pos);

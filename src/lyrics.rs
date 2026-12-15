@@ -109,10 +109,12 @@ pub fn fetch(q: &TrackQuery) -> Result<Fetched> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
-        // Use the OS TLS stack (SChannel on Windows): no C toolchain needed.
+        // Use the OS TLS stack and the OS certificate store (SChannel on
+        // Windows), so antivirus or company proxies that the PC trusts work too.
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
         .build()

@@ -6,11 +6,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod overlay;
+mod native;
 
 fn main() {
     #[cfg(windows)]
-    overlay::run();
+    if let Err(e) = native::run() {
+        eprintln!("Sing-Along could not start: {e}");
+    }
     #[cfg(not(windows))]
     eprintln!("The Sing-Along overlay only runs on Windows for now.");
 }

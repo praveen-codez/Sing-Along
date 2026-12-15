@@ -5,22 +5,25 @@ so you can sing along while you work. Windows only for now.
 
 ## Status
 
-**Step 2 (this version): overlay.** A translucent lyrics bar sits near the
-bottom of your screen, on top of every window. Clicks go straight through it.
-It follows the song playing in Spotify, YouTube Music in a browser, or any app
-in the Windows media flyout, fetches time-synced lyrics from
-[LRCLIB](https://lrclib.net), and shows the current line (each word filling with
-colour as it is sung) and the next one. A tray icon lets you hide it or quit.
+A translucent lyrics bar sits near the bottom (or top) of your screen, on top
+of every window. Clicks go straight through it. It follows the song playing in
+Spotify, YouTube Music in a browser, or any app in the Windows media flyout,
+fetches time-synced lyrics from [LRCLIB](https://lrclib.net), and shows the
+current line, colouring each word as it is sung, and the next one.
 
-The step 1 terminal version is still there as `cli`.
+It is a plain native Windows app (Direct2D + DirectWrite, no browser engine),
+so it starts instantly and uses little memory.
 
-Coming next: Instagram-style animated transitions paced by the lyric timings,
-word by word where available (step 3), then settings and an installer (step 4).
+Everything is set from the **tray icon** (if you don't see it, click the `^`
+arrow next to the clock and drag it onto the taskbar): show/hide, position,
+size, background, timing nudges, and the experimental audio mode. Choices are
+saved in `%APPDATA%\Sing-Along\settings.json`.
+
+The terminal version is still there as `cli`.
 
 ## Run it
 
 1. Install Rust from <https://rustup.rs> (the default MSVC toolchain is fine).
-   Windows 10 and 11 already have the WebView2 runtime the overlay uses.
 2. In this folder, run:
 
    ```
@@ -28,15 +31,10 @@ word by word where available (step 3), then settings and an installer (step 4).
    cargo run --release --bin cli    # the terminal version
    ```
 
-3. Play a song in Spotify or YouTube Music. Right-click the tray icon to hide
-   the lyrics or quit.
+3. Play a song in Spotify or YouTube Music.
 
-If the lyrics run ahead of or behind the music, shift them with `--offset`
-(milliseconds; positive shows lines earlier):
-
-```
-cargo run --release -- --offset 300
-```
+If the lyrics run ahead of or behind the music, use Timing in the tray menu
+(or `--offset <ms>` on the command line; positive shows lines earlier).
 
 ## How it works
 
@@ -55,11 +53,13 @@ cargo run --release -- --offset 300
   range, and the overlay snaps each word to the nearest one. It costs a few
   multiplications per audio sample.
 - `src/tracker.rs` ties the two together and caches lyrics per song.
-- `src/main.rs` is the Tauri overlay: a transparent, always-on-top window that
-  ignores the mouse. It sends the lyrics to the page once per song and the
-  playback position ten times a second.
-- `ui/` is the page drawn in the overlay. It runs its own clock between
-  updates so the colour fill moves smoothly.
+- `src/sync.rs` works out the line, word and fill for a moment in the song,
+  running its own clock between the player's updates so the fill is smooth.
+- `src/native/` is the overlay: a layered, click-through Win32 window drawn
+  with Direct2D in software (no GPU process), the tray icon and its menu. It
+  redraws at about 30 fps only while something moves and skips frames that
+  would look the same; when paused or idle it checks four times a second.
+- `src/settings.rs` loads and saves the tray choices.
 - `src/bin/cli.rs` is the terminal version.
 
 ## Tests

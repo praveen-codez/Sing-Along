@@ -12,6 +12,9 @@ let track = null;
 // Local clock: the last reported position and when we received it.
 let base = { pos: 0, at: performance.now(), playing: false };
 let shownIndex = -2;
+// Word <span>s of the line on screen and which one is being sung.
+let wordEls = [];
+let activeWord = -2;
 let noticeTimer = null;
 
 function positionNow() {
@@ -28,7 +31,27 @@ function indexAt(lines, ms) {
   return lo - 1;
 }
 
+// Shows a lyric line as one <span> per word so each can fill on its own.
+function setWords(line, { animate = true } = {}) {
+  current.replaceChildren();
+  wordEls = line.words.map((w) => {
+    const span = document.createElement("span");
+    span.className = "w";
+    span.textContent = w.text;
+    current.appendChild(span);
+    return span;
+  });
+  activeWord = -2;
+  current.classList.remove("dim");
+  if (animate) {
+    current.classList.remove("enter");
+    void current.offsetWidth;
+    current.classList.add("enter");
+  }
+}
+
 function setLine(el, text, { animate = false, dim = false } = {}) {
+  if (el === current) wordEls = [];
   el.textContent = text;
   el.classList.toggle("dim", dim);
   if (animate) {
@@ -46,7 +69,6 @@ function onTrack(t) {
   track = t;
   shownIndex = -2;
   clearTimeout(noticeTimer);
-  current.style.setProperty("--p", "0%");
   info.textContent = t.title ? `${t.title}  ·  ${t.artist}` : "";
 
   switch (t.status) {
@@ -95,21 +117,40 @@ function frame() {
         setLine(current, "♪", { dim: true, animate: true });
         setLine(next, text(0));
       } else {
-        const t = text(i);
-        setLine(current, t || "♪", { dim: !t, animate: true });
+        const line = lines[i];
+        if (line.words.length) setWords(line);
+        else setLine(current, "♪", { dim: true, animate: true });
         setLine(next, text(i + 1), { animate: true });
       }
     }
 
-    // Fill the current line from left to right over its duration.
-    if (i >= 0) {
-      const start = lines[i].t;
-      const end = lines[i + 1] ? lines[i + 1].t : start + 4000;
-      const p = Math.min(1, Math.max(0, (pos - start) / Math.max(1, end - start)));
-      current.style.setProperty("--p", `${(p * 100).toFixed(1)}%`);
-    }
+    if (i >= 0 && wordEls.length) fillWords(lines[i], pos);
   }
   requestAnimationFrame(frame);
+}
+
+// Colours the words that have been sung and sweeps through the one being
+// sung, using each word's own start time. Only the active word changes
+// between frames, so this stays cheap.
+function fillWords(line, pos) {
+  const words = line.words;
+  let k = -1;
+  while (k + 1 < words.length && words[k + 1].t <= pos) k++;
+
+  if (k !== activeWord) {
+    wordEls.forEach((el, j) => {
+      el.classList.toggle("sung", j < k);
+      el.classList.toggle("active", j === k);
+      if (j !== k) el.style.setProperty("--p", j < k ? "100%" : "0%");
+    });
+    activeWord = k;
+  }
+  if (k >= 0) {
+    const start = words[k].t;
+    const end = k + 1 < words.length ? words[k + 1].t : Math.max(line.end, start + 1);
+    const p = Math.min(1, Math.max(0, (pos - start) / Math.max(1, end - start)));
+    wordEls[k].style.setProperty("--p", `${(p * 100).toFixed(1)}%`);
+  }
 }
 
 listen("track", (e) => onTrack(e.payload));

@@ -9,8 +9,8 @@ so you can sing along while you work. Windows only for now.
 bottom of your screen, on top of every window. Clicks go straight through it.
 It follows the song playing in Spotify, YouTube Music in a browser, or any app
 in the Windows media flyout, fetches time-synced lyrics from
-[LRCLIB](https://lrclib.net), and shows the current line (filling with colour
-as it is sung) and the next one. A tray icon lets you hide it or quit.
+[LRCLIB](https://lrclib.net), and shows the current line (each word filling with
+colour as it is sung) and the next one. A tray icon lets you hide it or quit.
 
 The step 1 terminal version is still there as `cli`.
 
@@ -44,8 +44,11 @@ cargo run --release -- --offset 300
   the Windows media session API. Apps only report the position when it
   changes, so the time since that report is added on.
 - `src/lyrics.rs` looks the song up on LRCLIB (exact match, then a search that
-  prefers the closest length), cleans titles like "(Official Video)", and parses
-  the LRC timestamps.
+  prefers word-timed versions and the closest length) and cleans titles like
+  "(Official Video)". When LRCLIB has per-word timings (its `lyricsfile`) each
+  word lights up exactly when it is sung. Otherwise word times are estimated
+  from syllable counts, and a line is assumed to be sung at a natural pace
+  rather than stretched across the instrumental gap after it.
 - `src/tracker.rs` ties the two together and caches lyrics per song.
 - `src/main.rs` is the Tauri overlay: a transparent, always-on-top window that
   ignores the mouse. It sends the lyrics to the page once per song and the

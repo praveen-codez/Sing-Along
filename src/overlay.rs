@@ -28,7 +28,17 @@ struct TrackEvent {
 
 #[derive(Serialize, Clone, PartialEq)]
 struct LineEvent {
-    /// Start time in milliseconds.
+    /// Start and end of the sung part, in milliseconds.
+    t: u64,
+    end: u64,
+    text: String,
+    /// Word start times; real ones when `synced`, otherwise estimated.
+    words: Vec<WordEvent>,
+    synced: bool,
+}
+
+#[derive(Serialize, Clone, PartialEq)]
+struct WordEvent {
     t: u64,
     text: String,
 }
@@ -150,8 +160,18 @@ fn follow_player(app: AppHandle) {
                         l.lines
                             .iter()
                             .map(|x| LineEvent {
-                                t: x.start.as_millis() as u64,
+                                t: ms(x.start),
+                                end: ms(x.end),
                                 text: x.text.clone(),
+                                words: x
+                                    .words
+                                    .iter()
+                                    .map(|w| WordEvent {
+                                        t: ms(w.start),
+                                        text: w.text.clone(),
+                                    })
+                                    .collect(),
+                                synced: x.word_synced,
                             })
                             .collect(),
                     ),
@@ -191,4 +211,8 @@ fn idle(message: String) -> TrackEvent {
         message,
         lines: vec![],
     }
+}
+
+fn ms(d: Duration) -> u64 {
+    d.as_millis() as u64
 }

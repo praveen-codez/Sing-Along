@@ -3,6 +3,7 @@ name = "sing-along"
 version = "0.1.0"
 edition = "2024"
 description = "Shows synced lyrics for whatever song is playing on Windows"
+default-run = "sing-along"
 license = "MIT"
 
 [dependencies]
@@ -12,6 +13,16 @@ anyhow = "1"
 ctrlc = "3"
 
 [target.'cfg(windows)'.dependencies]
+# The overlay is Windows-only for now, so Linux/macOS only build the library.
+tauri = { version = "2", features = ["tray-icon"] }
 windows = { version = "0.101", features = ["Media_Control", "Foundation"] }
 windows-future = "0.101"
 windows-time = "0.101"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true

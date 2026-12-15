@@ -15,9 +15,11 @@ It is a plain native Windows app (Direct2D + DirectWrite, no browser engine),
 so it starts instantly and uses little memory.
 
 Everything is set from the **tray icon** (if you don't see it, click the `^`
-arrow next to the clock and drag it onto the taskbar): show/hide, position,
+arrow next to the clock and drag it onto the taskbar), or press
+**Ctrl+Alt+L** anywhere to open the same menu: show/hide, position,
 size, background, timing nudges, and the experimental audio mode. Choices are
-saved in `%APPDATA%\Sing-Along\settings.json`.
+saved in `%APPDATA%\Sing-Along\settings.json`. If something goes wrong,
+`%APPDATA%\Sing-Along\log.txt` says what happened at startup.
 
 The terminal version is still there as `cli`.
 

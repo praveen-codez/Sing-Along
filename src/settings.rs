@@ -64,6 +64,8 @@ pub struct Settings {
     pub offset_ms: i64,
     pub audio_mode: bool,
     pub hidden: bool,
+    /// The "Sing-Along is running" notification has been shown once.
+    pub welcomed: bool,
 }
 
 impl Default for Settings {
@@ -75,6 +77,7 @@ impl Default for Settings {
             offset_ms: 0,
             audio_mode: false,
             hidden: false,
+            welcomed: false,
         }
     }
 }

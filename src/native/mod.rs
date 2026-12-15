@@ -2,6 +2,7 @@
 //! a tray icon with a settings menu, and a timer that redraws only while
 //! something on screen is moving.
 
+pub mod log;
 mod model;
 mod render;
 
@@ -17,6 +18,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey,
+};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -29,6 +33,7 @@ use sing_along::sync::{self, Fill};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const TIMER_ID: usize = 1;
+const HOTKEY_MENU: i32 = 1;
 /// Frame interval while lyrics are moving (~30 fps is smooth for a fill).
 const FAST_MS: u32 = 33;
 /// Check interval while nothing moves (paused, idle, hidden).
@@ -66,6 +71,8 @@ struct App {
     listener: Option<audio::Listener>,
     audio_error: Option<String>,
     tray_icon: HICON,
+    tray_added: bool,
+    tray_retry_at: Instant,
     taskbar_created: u32,
     origin: POINT,
     timer_ms: u32,
@@ -83,6 +90,7 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 pub fn run() -> windows::core::Result<()> {
     unsafe {
+        log::log("starting");
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
         let class = w!("SingAlongOverlay");
@@ -111,6 +119,18 @@ pub fn run() -> windows::core::Result<()> {
             None,
         )?;
 
+        log::log(format!("window created: {hwnd:?}"));
+        // Ctrl+Alt+L opens the settings menu, in case the tray icon is hidden.
+        match RegisterHotKey(
+            Some(hwnd),
+            HOTKEY_MENU,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            'L' as u32,
+        ) {
+            Ok(()) => log::log("hotkey Ctrl+Alt+L registered"),
+            Err(e) => log::log(format!("hotkey Ctrl+Alt+L not available: {e}")),
+        }
+
         let settings = Settings::load();
         let offset = Arc::new(AtomicI64::new(
             settings.offset_ms + sing_along::offset_from_args(),
@@ -121,7 +141,7 @@ pub fn run() -> windows::core::Result<()> {
 
         let app = App {
             hwnd,
-            renderer: Renderer::new()?,
+            renderer: Renderer::new().inspect_err(|e| log::log(format!("renderer failed: {e}")))?,
             model,
             settings,
             offset,
@@ -129,12 +149,15 @@ pub fn run() -> windows::core::Result<()> {
             listener: None,
             audio_error: None,
             tray_icon: load_icon(),
+            tray_added: false,
+            tray_retry_at: Instant::now(),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             origin: POINT::default(),
             timer_ms: 0,
             seen_version: u64::MAX,
             version_at: Instant::now(),
         };
+        log::log("renderer ready");
         APP.with(|a| *a.borrow_mut() = Some(app));
         with_app(|app| {
             app.place();
@@ -148,6 +171,7 @@ pub fn run() -> windows::core::Result<()> {
             app.set_timer(FAST_MS);
         });
 
+        log::log("running");
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -163,6 +187,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_TIMER => {
             with_app(|app| app.frame());
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if wparam.0 as i32 == HOTKEY_MENU {
+                show_menu(hwnd);
+            }
             LRESULT(0)
         }
         WM_TRAY => {
@@ -184,7 +214,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Explorer restarted: put the tray icon back.
             let restarted = with_app(|app| app.taskbar_created == msg).unwrap_or(false);
             if restarted {
-                with_app(|app| app.add_tray());
+                with_app(|app| {
+                    app.tray_added = false;
+                    app.add_tray();
+                });
                 return LRESULT(0);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -246,9 +279,48 @@ impl App {
         nid
     }
 
-    fn add_tray(&self) {
+    /// Adds the tray icon. Windows can refuse while Explorer is still
+    /// starting (e.g. right after sign-in), so `frame` retries until it works.
+    fn add_tray(&mut self) {
+        if self.tray_added {
+            return;
+        }
+        self.tray_retry_at = Instant::now();
         unsafe {
-            let _ = Shell_NotifyIconW(NIM_ADD, &self.tray_data());
+            let mut nid = self.tray_data();
+            let ok = Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+                // Already there (e.g. after a crash): update it instead.
+                || Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool();
+            if !ok {
+                log::log(format!("tray icon not added yet: {:?}", GetLastError()));
+                return;
+            }
+            self.tray_added = true;
+            nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
+            log::log("tray icon added");
+            if !self.settings.welcomed {
+                self.settings.welcomed = true;
+                self.settings.save();
+                self.balloon(
+                    "Sing-Along is running",
+                    "Right-click this icon for settings, or press Ctrl+Alt+L anywhere.",
+                );
+            }
+        }
+    }
+
+    /// Shows a notification from the tray icon.
+    fn balloon(&self, title: &str, text: &str) {
+        let mut nid = self.tray_data();
+        nid.uFlags = NIF_INFO;
+        let t: Vec<u16> = title.encode_utf16().take(63).collect();
+        nid.szInfoTitle[..t.len()].copy_from_slice(&t);
+        let b: Vec<u16> = text.encode_utf16().take(255).collect();
+        nid.szInfo[..b.len()].copy_from_slice(&b);
+        nid.dwInfoFlags = NIIF_INFO;
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
@@ -292,6 +364,9 @@ impl App {
 
     /// Builds what to show right now and draws it if it changed.
     fn frame(&mut self) {
+        if !self.tray_added && self.tray_retry_at.elapsed().as_secs() >= 2 {
+            self.add_tray();
+        }
         let m = self.model.lock().unwrap();
         let ms = m.clock.now_ms();
         let playing = m.clock.playing();

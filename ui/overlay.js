@@ -15,6 +15,10 @@ let shownIndex = -2;
 // Word <span>s of the line on screen and which one is being sung.
 let wordEls = [];
 let activeWord = -2;
+// Experimental audio mode: vocal onsets heard in the music (song ms).
+let audioOn = false;
+let onsets = [];
+let snapped = null; // { line, starts } word starts fitted to the onsets
 let noticeTimer = null;
 
 function positionNow() {
@@ -69,7 +73,7 @@ function onTrack(t) {
   track = t;
   shownIndex = -2;
   clearTimeout(noticeTimer);
-  info.textContent = t.title ? `${t.title}  ·  ${t.artist}` : "";
+  showInfo();
 
   switch (t.status) {
     case "idle":
@@ -122,14 +126,18 @@ function frame() {
           setWords(line);
           // Without real word timings a word-by-word sweep would only be a
           // guess and drift from the singing, so light the whole line at once.
-          if (!line.synced) lightWholeLine();
+          if (!line.synced && !audioOn) lightWholeLine();
         }
         else setLine(current, "♪", { dim: true, animate: true });
         setLine(next, text(i + 1), { animate: true });
       }
     }
 
-    if (i >= 0 && wordEls.length && lines[i].synced) fillWords(lines[i], pos);
+    if (i >= 0 && wordEls.length) {
+      const line = lines[i];
+      if (line.synced) fillWords(line, line.words, pos);
+      else if (audioOn) fillWords(line, snapToOnsets(line), pos);
+    }
   }
   requestAnimationFrame(frame);
 }
@@ -141,8 +149,7 @@ function lightWholeLine() {
 // Colours the words that have been sung and sweeps through the one being
 // sung, using each word's own start time. Only the active word changes
 // between frames, so this stays cheap.
-function fillWords(line, pos) {
-  const words = line.words;
+function fillWords(line, words, pos) {
   let k = -1;
   while (k + 1 < words.length && words[k + 1].t <= pos) k++;
 
@@ -162,7 +169,51 @@ function fillWords(line, pos) {
   }
 }
 
+// Fits a line's estimated word starts to the vocal onsets heard so far:
+// each word snaps to the onset nearest its expected start, and the words
+// after it shift by the same amount. Words with no onset nearby keep the
+// estimate, so this degrades to the guess rather than to nonsense.
+function snapToOnsets(line) {
+  if (snapped && snapped.line === line && snapped.count === onsets.length) return snapped.words;
+  const est = line.words.map((w) => w.t);
+  const words = [{ t: line.t, text: line.words[0].text }];
+  let shift = 0;
+  for (let j = 1; j < est.length; j++) {
+    const expected = est[j] + shift;
+    const span = ((est[j + 1] ?? line.end) - est[j - 1]) / 2;
+    const win = Math.max(120, span * 0.5);
+    const after = words[j - 1].t + 90;
+    let best = null;
+    for (const o of onsets) {
+      if (o < after || Math.abs(o - expected) > win) continue;
+      if (best === null || Math.abs(o - expected) < Math.abs(best - expected)) best = o;
+    }
+    const t = best ?? Math.max(expected, after - 30);
+    if (best !== null) shift = best - est[j];
+    words.push({ t, text: line.words[j].text });
+  }
+  snapped = { line, count: onsets.length, words };
+  return words;
+}
+
 listen("track", (e) => onTrack(e.payload));
+function showInfo(note = "") {
+  const title = track && track.title ? `${track.title}  ·  ${track.artist}` : "";
+  info.textContent = [audioOn ? "🎧 listening" : "", title, note].filter(Boolean).join("  ·  ");
+}
+
+listen("audio-mode", (e) => {
+  audioOn = e.payload.on;
+  showInfo(e.payload.error ? `Can't listen to the audio: ${e.payload.error}` : "");
+  onsets = [];
+  shownIndex = -2; // redraw the line in the new mode
+});
+listen("onsets", (e) => {
+  onsets.push(...e.payload);
+  // Keep the last 20 seconds; a seek makes old ones meaningless anyway.
+  const now = positionNow();
+  onsets = onsets.filter((o) => o > now - 20000 && o < now + 1000);
+});
 listen("clock", (e) => {
   const { position_ms, playing } = e.payload;
   const drift = Math.abs(positionNow() - position_ms);

@@ -118,15 +118,24 @@ function frame() {
         setLine(next, text(0));
       } else {
         const line = lines[i];
-        if (line.words.length) setWords(line);
+        if (line.words.length) {
+          setWords(line);
+          // Without real word timings a word-by-word sweep would only be a
+          // guess and drift from the singing, so light the whole line at once.
+          if (!line.synced) lightWholeLine();
+        }
         else setLine(current, "♪", { dim: true, animate: true });
         setLine(next, text(i + 1), { animate: true });
       }
     }
 
-    if (i >= 0 && wordEls.length) fillWords(lines[i], pos);
+    if (i >= 0 && wordEls.length && lines[i].synced) fillWords(lines[i], pos);
   }
   requestAnimationFrame(frame);
+}
+
+function lightWholeLine() {
+  wordEls.forEach((el) => el.style.setProperty("--p", "100%"));
 }
 
 // Colours the words that have been sung and sweeps through the one being

@@ -1,6 +1,9 @@
 //! Sing-Along: synced lyrics for whatever is playing on Windows.
 
+#[cfg(windows)]
+pub mod audio;
 pub mod lyrics;
+pub mod onset;
 pub mod player;
 pub mod tracker;
 

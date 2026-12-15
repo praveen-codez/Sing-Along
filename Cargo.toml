@@ -19,6 +19,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 windows = { version = "0.101", features = ["Media_Control", "Foundation"] }
 windows-future = "0.101"
 windows-time = "0.101"
+cpal = "0.18"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

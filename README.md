@@ -48,6 +48,12 @@ cargo run --release -- --offset 300
   "(Official Video)". When LRCLIB has per-word timings (its `lyricsfile`) each
   word lights up exactly when it is sung. Otherwise the whole line lights up
   when it starts, because guessed word timings drift from the singing.
+- **Experimental:** tick "Listen to the music for word timing" in the tray menu
+  and, for songs without word timings, Sing-Along listens to what your PC is
+  playing (loopback, not the microphone). `src/onset.rs` finds moments where
+  the centre of the mix, where vocals sit, suddenly gets louder in the voice
+  range, and the overlay snaps each word to the nearest one. It costs a few
+  multiplications per audio sample.
 - `src/tracker.rs` ties the two together and caches lyrics per song.
 - `src/main.rs` is the Tauri overlay: a transparent, always-on-top window that
   ignores the mouse. It sends the lyrics to the page once per song and the
